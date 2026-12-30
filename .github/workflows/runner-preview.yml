@@ -17,8 +17,8 @@ jobs:
       - run: npm install -g pnpm@10.34.5
       - name: Generate offline starter
         run: |
-          pnpm create:starter --target "$RUNNER_TEMP/a7s-preview" --modules image,marketing,commerce --plan
-          pnpm create:starter --target "$RUNNER_TEMP/a7s-preview" --modules image,marketing,commerce
+          pnpm create:starter --target "$RUNNER_TEMP/a7s-preview" --modules image,marketing,commerce,a7s --plan
+          pnpm create:starter --target "$RUNNER_TEMP/a7s-preview" --modules image,marketing,commerce,a7s
       - name: Install and build
         working-directory: ${{ runner.temp }}/a7s-preview
         run: |
@@ -47,15 +47,19 @@ jobs:
           }
           if(!base) throw new Error('No preview server found');
           const report=[];
-          for(const path of ['/','/landing','/blog','/sign-in','/admin']){
+          for(const path of ['/','/landing','/blog','/sign-in','/admin','/account']){
             const response=await page.goto(base+path,{waitUntil:'domcontentloaded'});
             await page.screenshot({path:process.env.GITHUB_WORKSPACE+'/evidence/'+(path.slice(1)||'home')+'.png',fullPage:true});
             report.push({path,status:response.status(),url:page.url(),title:await page.title()});
           }
           fs.writeFileSync(process.env.GITHUB_WORKSPACE+'/evidence/routes.json',JSON.stringify(report,null,2));
           await browser.close();
-          if(report.some(r=>r.status>=400)) throw new Error('Preview route failed');
+          console.log(JSON.stringify(report,null,2));
+          if(report.some(r=>r.path==='/admin' ? r.status!==403 : r.status!==200)) throw new Error('Unexpected route status');
           JS
+      - name: Upstream admin browser contracts
+        working-directory: ${{ runner.temp }}/a7s-preview
+        run: pnpm exec playwright test tests/admin.spec.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:
