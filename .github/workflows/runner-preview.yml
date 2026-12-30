@@ -1,0 +1,64 @@
+name: A7s offline preview
+on:
+  push:
+    branches: [experiment/runner-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install -g pnpm@10.34.5
+      - name: Generate offline starter
+        run: |
+          pnpm create:starter --target "$RUNNER_TEMP/a7s-preview" --modules image,marketing,commerce --plan
+          pnpm create:starter --target "$RUNNER_TEMP/a7s-preview" --modules image,marketing,commerce
+      - name: Install and build
+        working-directory: ${{ runner.temp }}/a7s-preview
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm run build
+      - name: Browser preview
+        working-directory: ${{ runner.temp }}/a7s-preview
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/evidence"
+          pnpm exec playwright install --with-deps chromium
+          pnpm dev > "$GITHUB_WORKSPACE/evidence/dev.log" 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -fsS http://localhost:3000/ > /dev/null; then break; fi
+            if curl -fsS http://localhost:5173/ > /dev/null; then break; fi
+            sleep 2
+          done
+          node --input-type=module <<'JS'
+          import { chromium } from '@playwright/test';
+          import fs from 'node:fs';
+          const browser = await chromium.launch({headless:true});
+          const page = await browser.newPage({viewport:{width:1440,height:1000}});
+          let base;
+          for (const port of [3000,5173,8787]) {
+            try { const r=await fetch('http://localhost:'+port); if(r.ok){base='http://localhost:'+port;break;} } catch {}
+          }
+          if(!base) throw new Error('No preview server found');
+          const report=[];
+          for(const path of ['/','/landing','/blog','/sign-in','/admin']){
+            const response=await page.goto(base+path,{waitUntil:'domcontentloaded'});
+            await page.screenshot({path:process.env.GITHUB_WORKSPACE+'/evidence/'+(path.slice(1)||'home')+'.png',fullPage:true});
+            report.push({path,status:response.status(),url:page.url(),title:await page.title()});
+          }
+          fs.writeFileSync(process.env.GITHUB_WORKSPACE+'/evidence/routes.json',JSON.stringify(report,null,2));
+          await browser.close();
+          if(report.some(r=>r.status>=400)) throw new Error('Preview route failed');
+          JS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a7s-preview-evidence
+          path: evidence/
+          if-no-files-found: warn
